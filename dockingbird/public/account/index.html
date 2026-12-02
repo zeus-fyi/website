@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf9fc">
+  <meta name="robots" content="noindex">
+  <title>License portal | Dockingbird</title>
+  <link rel="icon" href="/assets/dockingbird.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/account.css">
+  <script type="module" src="/assets/account.js"></script>
+</head>
+<body class="account-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="nav-shell">
+      <div class="brand"><a class="wordmark" href="/"><img src="/assets/dockingbird.svg" alt="" width="42" height="36"><span>Dockingbird</span></a><span class="location">Account</span></div>
+      <div class="identity" id="identity" hidden><span id="user-email"></span><button class="button" id="logout">Sign out</button></div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <div class="auth-layout" id="entry">
+      <div class="auth-intro">
+        <h1>License portal</h1>
+        <p>Get your Dockingbird license key and manage the computers linked to your account.</p>
+        <div class="flight" aria-hidden="true"><img src="/assets/dockingbird.svg" width="112" height="96" alt=""></div>
+      </div>
+      <div class="auth-content">
+        <div id="loading" role="status" hidden>Checking your account…</div>
+        <noscript>Enable JavaScript to sign in to your account.</noscript>
+        <div id="unavailable" hidden><h2>Sign-in unavailable</h2><p>Sign-in is not yet enabled on this environment.</p></div>
+        <form id="email-form" method="post" hidden>
+          <h2>Sign in</h2>
+          <p>We’ll send an eight-digit code to your email address.</p>
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="254" required>
+          <div id="email-challenge" class="challenge"></div>
+          <button type="submit" class="button primary" id="send-code" disabled>Send sign-in code</button>
+        </form>
+        <form id="code-form" method="post" hidden>
+          <h2>Check your inbox</h2>
+          <p>Use this browser to enter the eight-digit code sent to <strong id="code-email"></strong>. It expires in 15 minutes.</p>
+          <label for="code">Sign-in code</label>
+          <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" minlength="8" maxlength="8" pattern="[0-9]{8}" placeholder="00000000" required>
+          <button type="submit" class="button primary">Verify &amp; sign in</button>
+          <div id="resend-challenge" class="challenge"></div>
+          <div class="auth-links"><button type="button" class="plain" id="resend" disabled>Resend code</button><button type="button" class="plain" id="back">Use a different email</button></div>
+        </form>
+        <p class="feedback" id="challenge-feedback" role="status"></p>
+        <button type="button" class="button" id="retry-challenge" hidden>Retry verification</button>
+        <p class="feedback" id="entry-feedback" role="status"></p>
+        <button class="button" id="retry-entry" hidden>Try again</button>
+      </div>
+    </div>
+
+    <div id="account" hidden>
+      <div class="account-header">
+        <h1 id="account-title" tabindex="-1">Your license</h1>
+        <button type="button" class="button" id="refresh-licenses" hidden>Refresh licenses</button>
+      </div>
+      <p class="feedback" id="account-feedback" role="status"></p>
+      <section class="panel reveal" id="reveal" aria-labelledby="key-heading" hidden>
+        <h2 tabindex="-1" id="key-heading">Save your license key</h2>
+        <p>This is the only time you’ll see this key. Dockingbird stores only its hash. Save a copy in your password manager.</p>
+        <p class="notice" id="recording-note" hidden>Your key has been issued. Your account record will sync when you next load your license.</p>
+        <div class="key-line"><code id="key"></code><button class="button" id="copy-key">Copy key</button></div>
+        <button class="button primary" id="saved">I’ve saved my key</button>
+        <p class="feedback" id="copy-feedback" role="status"></p>
+      </section>
+      <div id="load-license"><p role="status" id="load-message">Loading your license…</p><button class="button" id="retry-license" hidden>Reload license</button></div>
+      <div class="dashboard" id="dashboard" hidden>
+        <div class="license-column">
+          <section id="claim-panel" class="panel claim-panel" hidden>
+            <h2 id="claim-title">Claim your license</h2>
+            <p id="claim-description"></p>
+            <p id="unassigned" hidden><span id="waitlist-link"><a href="/#waitlist">Join the waitlist</a> or </span><a href="mailto:alex@zeus.fyi">Contact support</a>.</p>
+            <button class="button primary" id="claim">Get your license key</button>
+          </section>
+          <div class="license-picker" id="license-picker" hidden>
+            <label for="license-select">License</label>
+            <select id="license-select"></select>
+          </div>
+          <section class="panel summary" id="overview" hidden>
+            <span class="field-label">Plan</span>
+            <div class="summary-title"><h2 id="plan"></h2><span id="license-status" class="pill"></span></div>
+            <div class="entitlement"><strong id="slots"></strong><span id="term"></span></div>
+            <p class="notice" id="license-notice" hidden></p>
+          </section>
+          <section class="panel" id="computers" hidden>
+            <h2 tabindex="-1" id="computers-heading">Linked computers</h2>
+            <p id="computer-note"></p>
+            <ul id="machine-list" class="machine-list"></ul>
+            <p class="feedback" id="machine-feedback" role="status"></p>
+          </section>
+          <section class="panel security" id="security" hidden>
+            <h2>Key security</h2>
+            <p>Replace a lost or exposed license key.</p>
+            <button class="button" id="rotate" aria-expanded="false" aria-controls="rotate-confirm">Rotate key</button>
+            <div class="confirmation" id="rotate-confirm" hidden>
+              <p>Confirming replaces your current key immediately. Save the new key when it appears. Your linked computers will keep their slots.</p>
+              <div class="actions"><button class="button" id="cancel-rotate">Cancel</button><button class="button primary" id="confirm-rotate">Confirm rotation</button></div>
+            </div>
+            <p class="feedback" id="security-feedback" role="status" tabindex="-1"></p>
+            <button class="button" id="reauth" hidden>Sign in again</button>
+          </section>
+        </div>
+        <section class="panel quickstart" id="quickstart">
+          <h2>Quickstart</h2>
+          <p>For Apple silicon Macs and arm64 Linux with Docker and uv installed.</p>
+          <ol id="steps"></ol>
+          <a class="text-link" href="https://github.com/zeus-fyi/dockingbird-sdk">Read the setup guide <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer wrap"><div><a class="wordmark" href="/"><img src="/assets/dockingbird.svg" alt="" width="32" height="28"><span>Dockingbird</span></a><span class="footer-credit">Built by <a href="https://zeus.fyi/">Zeusfyi</a>.</span></div><div class="footer-links"><a href="https://github.com/zeus-fyi/dockingbird-sdk">Documentation</a><a href="/privacy/">Privacy</a><a href="mailto:alex@zeus.fyi">Contact</a></div></footer>
+</body>
+</html>

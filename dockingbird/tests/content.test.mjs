@@ -37,8 +37,9 @@ test('every local HTML asset, capture and video link resolves to a real file', (
   }
 });
 
-test('analytics initializes once on each page and its exact inline code is allowed by CSP', async () => {
-  for (const path of files(publicRoot).filter(path => path.endsWith('.html'))) {
+test('marketing pages allow exactly the shared inline analytics initialization', async () => {
+  for (const [page, file] of [['/', 'index.html'], ['/privacy/', 'privacy/index.html'], ['/404.html', '404.html'], ['/missing-marketing-page', '404.html']]) {
+    const path = join(publicRoot, file);
     const html = readFileSync(path, 'utf8');
     assert.equal((html.match(/<script async src="https:\/\/www\.googletagmanager\.com\/gtm\.js\?id=GTM-TPWT4KTW"><\/script>/g) || []).length, 1);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
@@ -50,8 +51,8 @@ test('analytics initializes once on each page and its exact inline code is allow
     assert.equal(context.dataLayer[0][0], 'js');
     assert.ok(Number.isFinite(context.dataLayer[0][1].getTime()));
 
-    const response = await handleRequest(new Request('https://dockingbird.zeus.fyi/'), {
-      ASSETS: { fetch: async () => new Response(html, { headers: { 'Content-Type': 'text/html' } }) },
+    const response = await handleRequest(new Request('https://dockingbird.zeus.fyi' + page), {
+      ASSETS: { fetch: async () => new Response(html, { status: file === '404.html' ? 404 : 200, headers: { 'Content-Type': 'text/html' } }) },
     });
     const policy = Object.fromEntries(response.headers.get('Content-Security-Policy').split('; ').map(directive => {
       const [name, ...sources] = directive.split(' ');
@@ -67,4 +68,27 @@ test('analytics initializes once on each page and its exact inline code is allow
     assert.ok(!policy['script-src'].includes("'unsafe-eval'"));
     assert.deepEqual(policy['frame-ancestors'], ["'none'"]);
   }
+});
+
+test('account HTML has only the local module and uses no inline styling or handlers', () => {
+  const html = readFileSync(join(publicRoot, 'account/index.html'), 'utf8');
+  assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi), ['<script type="module" src="/assets/account.js"></script>']);
+  assert.doesNotMatch(html, /googletagmanager|dataLayer|\bgtag\b|<style\b|\s(?:style|on\w+)\s*=/i);
+});
+
+test('portal routes and aliases that can serve account HTML enforce exact strict CSP and HSTS', async () => {
+  const html = readFileSync(join(publicRoot, 'account/index.html'), 'utf8');
+  const env = { ASSETS: { fetch: () => new Response(html, { headers: { 'Content-Type': 'text/html' } }) } };
+  const policy = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  for (const path of ['/account', '/account/', '/account/index.html', '/account/index', '/%61ccount/', '//account/', '/nested%2f..%2faccount/index.html', '/api/portal', '/api/portal/config']) {
+    const response = await handleRequest(new Request('https://dockingbird.zeus.fyi' + path), env);
+    assert.equal(response.headers.get('Content-Security-Policy'), policy, path);
+    assert.equal(response.headers.get('Strict-Transport-Security'), 'max-age=31536000; includeSubDomains', path);
+  }
+});
+
+test('the waitlist API retains its marketing security policy', async () => {
+  const response = await handleRequest(new Request('https://dockingbird.zeus.fyi/api/waitlist/config'), {});
+  assert.match(response.headers.get('Content-Security-Policy'), /https:\/\/www\.googletagmanager\.com/);
+  assert.equal(response.headers.get('Strict-Transport-Security'), 'max-age=31536000; includeSubDomains');
 });
