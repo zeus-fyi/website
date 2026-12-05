@@ -2,6 +2,8 @@ Brand SVG assets
 
 The Codex label uses the official ChatGPT/OpenAI Blossom SVG from https://chatgpt.com/cdn/assets/favicon.6a33781f61.svg, linked by https://chatgpt.com/. Its vector artwork and viewBox are unchanged; the favicon color-scheme rule is replaced with a fixed black fill for this light page. OpenAI and ChatGPT marks belong to OpenAI and are subject to https://openai.com/brand/.
 
+The Antigravity label uses Google's "Icon - Full Color" SVG from https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg, published at https://antigravity.google/press. The Antigravity artwork and trademark belong to Google LLC and are subject to Google's brand guidelines at https://about.google/brand-resource-center/guidance/.
+
 Claude, Docker, and Git SVGs are vendored from https://github.com/pheralb/svgl/tree/main/static/library (claude-ai-icon.svg, docker.svg, git.svg). Their original colors and artwork are preserved.
 
 MIT License

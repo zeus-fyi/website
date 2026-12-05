@@ -1,12 +1,27 @@
+import { handlePortalRequest, normalizeEmail, pruneExpiredPortalRecords } from './portal.mjs';
+import { verifyTurnstile } from './turnstile.mjs';
+
+export { normalizeEmail };
+
 const MAX_REQUEST_BYTES = 4096;
 const MAX_TOKEN_LENGTH = 2048;
-const MAX_EMAIL_LENGTH = 254;
-const VERIFY_TIMEOUT_MS = 10000;
 const CONSENT_VERSION = 'early-access-v1';
 const UNAVAILABLE = 'The waitlist is temporarily unavailable. Please try again soon.';
-// Hash of the Google tag initialization block shared by the public HTML pages.
+const PORTAL_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://challenges.cloudflare.com",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self' https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
 const ANALYTICS_SCRIPT_HASH = 'sha256-jYHg7tXSuuVUqjy+JeRT8vyG97+Spkw5IFHdQEBbmrw=';
 const SECURITY_HEADERS = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -32,17 +47,12 @@ function configured(env) {
   return Boolean(env.WAITLIST_DB && env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY);
 }
 
-export function normalizeEmail(value) {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  if (email.length > MAX_EMAIL_LENGTH) return null;
-  const parts = email.split('@');
-  if (parts.length !== 2 || parts[0].length > 64) return null;
-  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(parts[0])) return null;
-  if (parts[0].startsWith('.') || parts[0].endsWith('.') || parts[0].includes('..')) return null;
-  const labels = parts[1].split('.');
-  if (labels.length < 2 || labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
-  return email;
+function isPortalPath(pathname) {
+  // Static Assets decodes path components and resolves directory-index aliases.
+  let path = pathname;
+  try { path = decodeURIComponent(path); } catch { /* Keep the original path on invalid encoding. */ }
+  const canonical = new URL('https://site.invalid/' + path.replace(/[\\/]+/g, '/').replace(/^\/+/, '')).pathname;
+  return /^\/(?:account(?:\.html)?|api\/portal)(?:\/|$)/i.test(canonical);
 }
 
 async function readBody(request) {
@@ -79,16 +89,9 @@ async function signup(request, env, verifyFetch) {
   if (typeof body.token !== 'string' || !body.token || body.token.length > MAX_TOKEN_LENGTH) return json({ error: 'Please complete the verification.' }, 422);
   let verification;
   try {
-    const result = await verifyFetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret: env.TURNSTILE_SECRET_KEY, response: body.token, remoteip: request.headers.get('CF-Connecting-IP') || undefined }),
-      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
-    });
-    if (!result.ok) return json({ error: 'Verification is unavailable. Please try again.' }, 503);
-    verification = await result.json();
+    verification = await verifyTurnstile(request, env, body.token, 'waitlist', verifyFetch);
   } catch { return json({ error: 'Verification is unavailable. Please try again.' }, 503); }
-  if (!verification || verification.success !== true || verification.hostname !== url.hostname || verification.action !== 'waitlist') return json({ error: 'Verification expired or failed. Please try again.' }, 403);
+  if (!verification) return json({ error: 'Verification expired or failed. Please try again.' }, 403);
   try {
     const result = await env.WAITLIST_DB.prepare('INSERT INTO waitlist (email, created_at, consent_version, source) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING')
       .bind(email, new Date().toISOString(), CONSENT_VERSION, 'dockingbird-product-page').run();
@@ -97,22 +100,36 @@ async function signup(request, env, verifyFetch) {
   return json({ ok: true });
 }
 
-export async function handleRequest(request, env, verifyFetch = fetch) {
-  const url = new URL(request.url);
+async function routeRequest(pathname, request, env, deps) {
+  if (pathname === '/api/waitlist/config') {
+    if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET' });
+    return json({ ready: configured(env), siteKey: configured(env) ? env.TURNSTILE_SITE_KEY : null });
+  }
+  if (pathname === '/api/waitlist') return signup(request, env, deps.verifyFetch);
+  if (pathname === '/api/portal' || pathname.startsWith('/api/portal/')) return handlePortalRequest(request, env, deps);
+  if (pathname.startsWith('/api/')) return json({ error: 'Not found.' }, 404);
+  return env.ASSETS.fetch(request);
+}
+
+export async function handleRequest(request, env, depsOrVerifyFetch = fetch) {
+  const deps = typeof depsOrVerifyFetch === 'function' ? { verifyFetch: depsOrVerifyFetch } : depsOrVerifyFetch || {};
+  const { pathname } = new URL(request.url);
   let response;
-  if (url.pathname === '/api/waitlist/config') {
-    if (request.method !== 'GET') response = json({ error: 'Method not allowed.' }, 405, { Allow: 'GET' });
-    else response = json({ ready: configured(env), siteKey: configured(env) ? env.TURNSTILE_SITE_KEY : null });
-  } else if (url.pathname === '/api/waitlist') {
-    response = await signup(request, env, verifyFetch);
-  } else if (url.pathname.startsWith('/api/')) {
-    response = json({ error: 'Not found.' }, 404);
-  } else {
-    response = await env.ASSETS.fetch(request);
+  try {
+    response = await routeRequest(pathname, request, env, deps);
+  } catch {
+    console.error('Dockingbird request failed.');
+    response = json({ error: 'Service temporarily unavailable.' }, 503);
   }
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+  if (isPortalPath(pathname)) headers.set('Content-Security-Policy', PORTAL_CSP);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export default { fetch: (request, env) => handleRequest(request, env) };
+export default {
+  fetch: (request, env) => handleRequest(request, env),
+  scheduled(event, env, ctx) {
+    ctx.waitUntil(pruneExpiredPortalRecords(env.WAITLIST_DB, event.scheduledTime));
+  },
+};

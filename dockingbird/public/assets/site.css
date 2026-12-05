@@ -59,11 +59,13 @@
   .stage-note { display: flex; gap: 24px; justify-content: space-between; align-items: baseline; margin-top: 13px; font-size: 12px; }
   .stage-note p { max-width: 760px; color: #554761; }
   .stage-note > span { color: #5b496b; white-space: nowrap; }
-  .compatibility { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding-block: 30px 38px; border-bottom: 1px solid var(--border); }
+  .compatibility { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; padding-block: 30px 38px; border-bottom: 1px solid var(--border); }
   .compatibility > p { font-size: 13px; }
-  .compatibility > div { display: flex; align-items: center; gap: 36px; flex-wrap: wrap; }
+  .compatibility > div { display: grid; grid-template-columns: repeat(6, max-content); align-items: center; gap: 36px; }
   .tool-name { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; }
   .tool-name img { object-fit: contain; width: 23px; height: 23px; }
+  /* The official Antigravity SVG includes transparent padding around the mark. */
+  .tool-name .antigravity-mark { transform: scale(1.25); }
   .section-heading > .eyebrow, .section-intro .eyebrow { margin-bottom: 17px; }
   .section-heading > p:not(.eyebrow) { margin-top: 20px; max-width: 470px; }
   .section-intro { display: grid; grid-template-columns: 1.25fr 1fr; align-items: end; gap: 72px; margin-bottom: 36px; }
@@ -226,6 +228,9 @@
     .site-footer > div:first-child { gap: 24px; }
     .footer-links { gap: 24px; }
   }
+  @media (max-width: 680px) {
+    .compatibility > div { grid-template-columns: repeat(3, max-content); width: min(100%, 440px); justify-content: space-between; gap: 16px 8px; }
+  }
   @media (max-width: 640px) {
     .hero-gallery figcaption { flex-wrap: wrap; }
     .capture-tabs { gap: 0; padding: 5px; }
@@ -244,7 +249,7 @@
     .wordmark img { width: 34px; height: 30px; }
     .nav-cta { font-size: 12px; padding-inline: 12px; min-height: 40px; }
     .nav-cta .icon { display: none; }
-    .nav-shell nav { gap: 28px; }
+    .nav-shell nav { gap: clamp(8px, 4vw, 18px); flex-wrap: wrap; }
     .hero-intro .eyebrow { font-size: 10px; }
     h1 { font-size: clamp(40px, 10.8vw, 47px); }
     h2 { font-size: 32px; }
@@ -254,7 +259,6 @@
     .stage-header { padding-inline: 3px; }
     .stage-header h2 { font-size: 17px; }
     .stage-note { padding-inline: 3px; }
-    .compatibility > div { gap: 15px 24px; }
     .tool-name { font-size: 14px; }
     .waitlist-inner { padding: 26px 22px; }
     .waitlist-copy h2 { font-size: 31px; }
@@ -265,6 +269,9 @@
     dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
     .dialog-shell { padding: 12px; }
     .dialog-heading h2 { font-size: 17px; }
+  }
+  @media (max-width: 350px) {
+    .compatibility > div { grid-template-columns: repeat(2, max-content); }
   }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; } }
 }
