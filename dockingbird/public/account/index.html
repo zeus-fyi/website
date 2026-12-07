@@ -24,7 +24,7 @@
     <div class="auth-layout" id="entry">
       <div class="auth-intro">
         <h1>License portal</h1>
-        <p>Get your Dockingbird license key and manage the computers linked to your account.</p>
+        <p>Verify your email to claim your assigned license key and manage your linked computers.</p>
         <div class="flight" aria-hidden="true"><img src="/assets/dockingbird.svg" width="112" height="96" alt=""></div>
       </div>
       <div class="auth-content">
@@ -32,7 +32,7 @@
         <noscript>Enable JavaScript to sign in to your account.</noscript>
         <div id="unavailable" hidden><h2>Sign-in unavailable</h2><p>Sign-in is not yet enabled on this environment.</p></div>
         <form id="email-form" method="post" hidden>
-          <h2>Sign in</h2>
+          <h2>Sign up or sign in</h2>
           <p>We’ll send an eight-digit code to your email address.</p>
           <label for="email">Email address</label>
           <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" maxlength="254" required>
@@ -63,7 +63,8 @@
       <p class="feedback" id="account-feedback" role="status"></p>
       <section class="panel reveal" id="reveal" aria-labelledby="key-heading" hidden>
         <h2 tabindex="-1" id="key-heading">Save your license key</h2>
-        <p>This is the only time you’ll see this key. Dockingbird stores only its hash. Save a copy in your password manager.</p>
+        <p>Save a copy in your password manager before you close this page.</p>
+        <p id="delivery-note" role="status"></p>
         <p class="notice" id="recording-note" hidden>Your key has been issued. Your account record will sync when you next load your license.</p>
         <div class="key-line"><code id="key"></code><button class="button" id="copy-key">Copy key</button></div>
         <button class="button primary" id="saved">I’ve saved my key</button>
@@ -75,8 +76,8 @@
           <section id="claim-panel" class="panel claim-panel" hidden>
             <h2 id="claim-title">Claim your license</h2>
             <p id="claim-description"></p>
-            <p id="unassigned" hidden><span id="waitlist-link"><a href="/#waitlist">Join the waitlist</a> or </span><a href="mailto:alex@zeus.fyi">Contact support</a>.</p>
-            <button class="button primary" id="claim">Get your license key</button>
+            <p id="unassigned" hidden><a href="mailto:alex@zeus.fyi">Contact support</a>.</p>
+            <button class="button primary" id="claim">Email my license key</button>
           </section>
           <div class="license-picker" id="license-picker" hidden>
             <label for="license-select">License</label>
@@ -96,10 +97,10 @@
           </section>
           <section class="panel security" id="security" hidden>
             <h2>Key security</h2>
-            <p>Replace a lost or exposed license key.</p>
+            <p>Need a new key? Rotate your current key to get a replacement by email.</p>
             <button class="button" id="rotate" aria-expanded="false" aria-controls="rotate-confirm">Rotate key</button>
             <div class="confirmation" id="rotate-confirm" hidden>
-              <p>Confirming replaces your current key immediately. Save the new key when it appears. Your linked computers will keep their slots.</p>
+              <p>Confirming replaces your current key immediately. We’ll email the new key to your verified address. Your linked computers will keep their slots.</p>
               <div class="actions"><button class="button" id="cancel-rotate">Cancel</button><button class="button primary" id="confirm-rotate">Confirm rotation</button></div>
             </div>
             <p class="feedback" id="security-feedback" role="status" tabindex="-1"></p>

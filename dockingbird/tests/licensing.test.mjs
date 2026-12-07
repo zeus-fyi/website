@@ -83,6 +83,43 @@ test('default claims require a current canonical-mailbox grant and use all its t
   assert.equal(replay.data.key, null);
 });
 
+test('key emails go only to the verified account on fresh claims and rotations', async t => {
+  const { db, env, deps, request } = await account(t, { email: 'member+signup@example.com' });
+  const messages = [];
+  deps.sendMail = undefined;
+  env.EMAIL = { send: async message => messages.push(message) };
+  const options = { emailKey: true, to: 'different@example.com' };
+  assert.equal((await request('/claim', options)).status, 403);
+  assert.equal(messages.length, 0);
+  grantEntitlement(db, 'member@example.com');
+  const claim = await request('/claim', options);
+  const replay = await request('/claim', options);
+  assert.equal(replay.data.key, null);
+  assert.equal(messages.length, 1);
+  const rotation = await request('/rekey', { ...options, licenseId: claim.data.licenseId });
+  assert.equal(messages.length, 2);
+  for (const [index, result] of [claim, rotation].entries()) {
+    assert.equal(result.status, 200);
+    assert.equal(result.data.keyEmailSent, true);
+    assert.equal(messages[index].to, 'member@example.com');
+    assert.equal(messages[index].subject, 'Your Dockingbird license key');
+    assert.ok(messages[index].text.includes(result.data.key));
+  }
+});
+
+test('a mail failure preserves the issued key without repeating issuance or sending again', async t => {
+  const { request, db, deps } = await account(t);
+  grantEntitlement(db, 'account@example.com');
+  let sends = 0;
+  deps.sendMail = async () => { sends++; throw new Error('Provider unavailable'); };
+  const result = await request('/claim', { emailKey: true });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.keyEmailSent, false);
+  assert.match(result.data.key, /^ZF-/);
+  assert.equal((await request('/claim', { emailKey: true })).data.key, null);
+  assert.equal(sends, 1);
+});
+
 test('a one-day trial claimed at 23:50 UTC includes the next full UTC day', async t => {
   const { request, setNowMs } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: '1' } });
   const claimedAt = Date.parse('2026-12-01T23:50:00Z');
@@ -382,7 +419,8 @@ test('a license moved outside the website provider is hidden even if its provide
 });
 
 test('a transfer during rotation prevents disclosure of the rotated plaintext key', async t => {
-  const { request, authority, deps, userId } = await account(t);
+  const { request, authority, deps, userId, sentEmails } = await account(t);
+  const previousMessages = sentEmails.length;
   const lic = upstreamGrant(authority, userId, 'during-rotation');
   await request();
   deps.portalFetch = async (url, options) => {
@@ -390,7 +428,8 @@ test('a transfer during rotation prevents disclosure of the rotated plaintext ke
     if (JSON.parse(options.body).op === 'rekey') lic.provider_ref = 'transferred@example.com';
     return response;
   };
-  const rotated = await request('/rekey', { licenseId: 'during-rotation' });
+  const rotated = await request('/rekey', { licenseId: 'during-rotation', emailKey: true });
+  assert.equal(sentEmails.length, previousMessages);
   assert.equal(rotated.status, 404);
   assert.equal(rotated.data.key, undefined);
   assert.deepEqual((await request()).data.licenses, []);

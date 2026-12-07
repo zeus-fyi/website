@@ -405,7 +405,6 @@ export function mountPortal() {
       id('claim-description').textContent = offer.description;
       id('claim').hidden = !offer.canClaim;
       id('unassigned').hidden = offer.canClaim;
-      id('waitlist-link').hidden = ['LICENSE_ORPHANED', 'LICENSE_REVOKED', 'ENTITLEMENT_INVALID'].includes(licenseData.claimBlockCode);
       id('quickstart').hidden = !offer.canClaim;
     }
     syncButtons();
@@ -485,6 +484,10 @@ export function mountPortal() {
 
   function reveal(result) {
     feedback(id('copy-feedback'));
+    const deliveryNote = id('delivery-note');
+    if (result.keyEmailSent === true) feedback(deliveryNote, 'We sent your key to your verified email address.');
+    else if (result.keyEmailSent === false) feedback(deliveryNote, 'Email delivery could not be confirmed. Copy your key below.', true);
+    else feedback(deliveryNote);
     id('key').textContent = result.key;
     id('recording-note').hidden = result.recorded !== false;
     id('dashboard').hidden = true;
@@ -563,7 +566,7 @@ export function mountPortal() {
   onAction('claim', 'account-feedback', async () => {
     let result;
     try {
-      result = await portalRequest('license/claim', {});
+      result = await portalRequest('license/claim', { emailKey: true });
     } catch (error) {
       if (!['NO_ENTITLEMENT', 'LICENSE_REVOKED', 'LICENSE_ORPHANED', 'ENTITLEMENT_INVALID'].includes(error.code)) throw error;
       licenseData = { ...licenseData, canClaim: false, claimBlockCode: error.code };
@@ -610,7 +613,7 @@ export function mountPortal() {
     const requestId = rotationId;
     confirmRotation(false);
     try {
-      const result = await portalRequest('license/rekey', { licenseId: selectedId, requestId, release_activations: false });
+      const result = await portalRequest('license/rekey', { licenseId: selectedId, requestId, release_activations: false, emailKey: true });
       if (typeof result.key === 'string' && result.key) {
         reveal(result);
         return;

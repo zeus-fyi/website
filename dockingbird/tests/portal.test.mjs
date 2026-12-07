@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import worker, { handleRequest } from '../worker.mjs';
-import { canonicalizeEmail, clientBudgetKey, constantTimeEqual, ensureUserByEmail, hashSessionToken } from '../portal.mjs';
+import { normalizeEmail, canonicalizeEmail, clientBudgetKey, constantTimeEqual, ensureUserByEmail, hashSessionToken } from '../portal.mjs';
 import { PortalAuthorityError, createLicensePortalClient, issueLicense, getLicense, releaseActivation, rekeyLicense } from '../license_portal.mjs';
 import {
   ORIGIN, AUTHORITY_URL, PORTAL_TOKEN, createD1Mock, createMockAuthority, createPortalLimiter,
   setupEnv, portalRequest, extractCookie, extractSessionCookie, signInUser, dumpEntireDatabaseText,
 } from './portal-fixture.mjs';
+
+test('email normalization permits legitimate plus addressing and apostrophes', () => {
+  assert.equal(normalizeEmail(' Builder+Trial@Example.COM '), 'builder+trial@example.com');
+  assert.equal(normalizeEmail("o'connor@example.com"), "o'connor@example.com");
+  assert.equal(normalizeEmail(null), null);
+});
 
 test('constantTimeEqual compares strings accurately across equal, unequal, and mismatched lengths', async () => {
   assert.equal(await constantTimeEqual('abc123', 'abc123'), true);
@@ -702,8 +708,8 @@ test('operator routes are absent even with a bearer credential', async t => {
   assert.deepEqual(authority.calls, []);
 });
 
-test('CSRF Origin, Content-Type, body size limits, methods, and waitlist compatibility all hold', async t => {
-  const { db, env, deps, sentEmails } = setupEnv(t);
+test('CSRF Origin, Content-Type, body size limits, and method checks hold', async t => {
+  const { env, deps, sentEmails } = setupEnv(t);
   const user = await signInUser(env, deps, sentEmails, 'csrf@example.com');
 
   // Cross-origin and missing Origin are rejected with 403 across all customer/auth POST routes
@@ -762,26 +768,6 @@ test('CSRF Origin, Content-Type, body size limits, methods, and waitlist compati
   // Unknown portal route returns 404
   const unknown = await handleRequest(portalRequest('/api/portal/nonexistent'), env, deps);
   assert.equal(unknown.status, 404);
-
-  // Existing waitlist contract works identically with both function and deps-object third argument
-  const verifyFetch = async () => Response.json({ success: true, hostname: 'dockingbird.zeus.fyi', action: 'waitlist' });
-  const waitlistReq1 = new Request(`${ORIGIN}/api/waitlist`, {
-    method: 'POST',
-    headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'wait1@example.com', website: '', token: 'tok1', consent: true }),
-  });
-  const w1 = await handleRequest(waitlistReq1, env, verifyFetch);
-  assert.equal(w1.status, 200);
-
-  const waitlistReq2 = new Request(`${ORIGIN}/api/waitlist`, {
-    method: 'POST',
-    headers: { Origin: ORIGIN, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'wait2@example.com', website: '', token: 'tok2', consent: true }),
-  });
-  const w2 = await handleRequest(waitlistReq2, env, { verifyFetch });
-  assert.equal(w2.status, 200);
-
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM waitlist').get().count, 2);
 });
 
 test('expired sessions are rejected, upstream-only licenses backfill into D1, and session expiry is enforced', async t => {

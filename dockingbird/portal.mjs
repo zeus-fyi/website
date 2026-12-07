@@ -275,13 +275,7 @@ function bindingSender(from) {
   return name ? { name, email: named[3].trim() } : null;
 }
 
-async function defaultSendMail({ to, code, env, mailFetch = fetch }) {
-  const subject = 'Your Dockingbird sign-in code';
-  const text = [
-    `Your Dockingbird sign-in code is: ${code}`,
-    '',
-    'This code expires in 15 minutes. If you did not request this code, you can ignore this email.',
-  ].join('\n');
+async function defaultSendMail({ to, subject, text, env, mailFetch = fetch }) {
   if (typeof env.EMAIL?.send === 'function') {
     await env.EMAIL.send({ from: bindingSender(env.MAIL_FROM), to, subject, text });
     return;
@@ -629,7 +623,11 @@ async function handleRequestCode(request, env, deps, nowMs, body, email, canonic
 
   try {
     const sendMail = deps.sendMail ?? defaultSendMail;
-    await sendMail({ to: canonicalEmail, code, expiresAt, request, env, mailFetch: deps.mailFetch });
+    await sendMail({
+      to: canonicalEmail, code, expiresAt, request, env, mailFetch: deps.mailFetch,
+      subject: 'Your Dockingbird sign-in code',
+      text: `Your Dockingbird sign-in code is: ${code}\n\nThis code expires in 15 minutes. If you did not request this code, you can ignore this email.`,
+    });
   } catch (error) {
     await db.prepare('UPDATE login_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL').bind(createdAt, id).run();
     if (error?.code === 'E_RECIPIENT_PLAN_RESTRICTED') {
@@ -864,7 +862,22 @@ async function routePortalRequest(request, env, deps) {
   }
   const beforeAuthorityRead = () => limitAuthority(env, 'authority:read', nowMs);
   const beforeAuthorityWrite = () => limitAuthority(env, 'authority:write', nowMs);
+  async function emailLicenseKey(key) {
+    try {
+      const sendMail = deps.sendMail ?? defaultSendMail;
+      await sendMail({
+        to: auth.user.canonical_email, env, mailFetch: deps.mailFetch,
+        subject: 'Your Dockingbird license key',
+        text: `Your Dockingbird license key is\n\n${key}\n\nSave your key in a password manager. For installation instructions, open your Dockingbird account at https://dockingbird.zeus.fyi/account/.`,
+      });
+      return true;
+    } catch {
+      // Issuance has already succeeded. Preserve the one-time key for the browser.
+      return false;
+    }
+  }
   return handleCustomerLicense({
+    emailLicenseKey: body.emailKey === true ? emailLicenseKey : undefined,
     path, request, env, deps, auth, nowMs, body, beforeAuthorityRead, beforeAuthorityWrite,
   });
 }

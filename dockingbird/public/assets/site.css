@@ -26,7 +26,6 @@
   .wrap, .nav-shell { width: min(1248px, calc(100% - 96px)); margin-inline: auto; }
   .section-space { padding-block: 88px; }
   .eyebrow { display: flex; align-items: center; gap: 9px; font: 500 11px/1.5 var(--mono); letter-spacing: .09em; color: #62506f; }
-  .eyebrow-divider { margin-inline: 4px; color: #8d7b9d; }
   .status-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #447a68; }
   .icon { width: 18px; height: 18px; flex: 0 0 18px; }
   .skip-link { position: fixed; top: -80px; left: 16px; background: white; padding: 12px 20px; z-index: 100; }
@@ -89,11 +88,11 @@
   .fleet-caption { font-size: 12px; margin-top: 26px; }
   .faq-section { display: grid; grid-template-columns: 1fr 1.35fr; gap: 72px; }
   .faq-section h2 { font-size: 36px; }
-  .waitlist-section { padding-bottom: 54px; }
-  .waitlist-inner { padding: 46px; display: grid; grid-template-columns: 1fr 1fr; gap: 54px; align-items: center; background: #eae1f3; border: 1px solid #dcd0e8; border-radius: 10px; }
-  .waitlist-copy .eyebrow { margin-bottom: 15px; }
-  .waitlist-copy h2 { font-size: 40px; }
-  .waitlist-copy > p:last-child { margin-top: 16px; font-size: 15px; }
+  .signup-section { padding-bottom: 54px; }
+  .signup-inner { padding: 46px; display: grid; grid-template-columns: 1fr auto; gap: 54px; align-items: center; background: #eae1f3; border: 1px solid #dcd0e8; border-radius: 10px; }
+  .signup-inner > .button { justify-self: start; }
+  .signup-copy h2 { font-size: 40px; }
+  .signup-copy > p:last-child { margin-top: 16px; font-size: 15px; }
   .site-footer { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 25px 34px; border-top: 1px solid var(--border); }
   .site-footer > div:first-child { display: flex; align-items: center; gap: 22px; }
   .site-footer .wordmark { font-size: 18px; }
@@ -140,18 +139,6 @@
   .faq-list summary::-webkit-details-marker { display: none; }
   .faq-list details[open] summary .icon { transform: rotate(45deg); }
   .faq-list details p { font-size: 14px; margin-bottom: 22px; padding-right: 28px; }
-  .waitlist-form-wrap label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
-  .signup-field { display: flex; gap: 8px; }
-  .signup-field input { width: 100%; min-width: 0; min-height: 48px; padding: 12px 14px; border: 1px solid #a897b9; border-radius: 6px; background: white; color: var(--ink); font-size: 15px; }
-  .signup-field input::placeholder { color: #75697e; opacity: 1; }
-  .signup-field .button { gap: 10px; }
-  .form-note { font-size: 11px; line-height: 1.7; margin-top: 13px; max-width: 460px; color: #5b4d67; }
-  .form-note a { text-decoration: underline; text-underline-offset: 3px; }
-  .form-status:not(:empty) { margin-top: 12px; font-size: 13px; }
-  .form-status.error { color: #8e263f; }
-  .form-status.success { color: #245e4e; }
-  .honeypot { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-  #turnstile-container:not(:empty) { margin-top: 12px; }
   .legal-page { max-width: 780px; padding-block: 70px 90px; }
   .legal-page h1 { font-size: 48px; margin: 20px 0 24px; }
   .legal-page h2 { font-size: 24px; margin: 30px 0 12px; }
@@ -184,10 +171,8 @@
     .section-intro { gap: 40px; }
     .stage-header h2 { font-size: 18px; }
     .compatibility > div { gap: 22px; }
-    .waitlist-inner { padding: 36px; gap: 32px; }
-    .waitlist-copy h2 { font-size: 34px; }
-    .signup-field { flex-wrap: wrap; }
-    .signup-field .button { width: 100%; }
+    .signup-inner { padding: 36px; gap: 32px; }
+    .signup-copy h2 { font-size: 34px; }
     .site-footer > div:first-child { flex-wrap: wrap; gap: 5px 20px; }
   }
   @media (max-width: 800px) {
@@ -221,9 +206,7 @@
     .fleet-grid { grid-template-columns: 1fr; gap: 36px; }
     .fleet-card-heading { margin-bottom: 18px; }
     .faq-section h2 { font-size: 34px; }
-    .waitlist-inner { grid-template-columns: 1fr; gap: 26px; padding: 32px; }
-    .signup-field { flex-wrap: nowrap; }
-    .signup-field .button { width: auto; }
+    .signup-inner { grid-template-columns: 1fr; gap: 26px; padding: 32px; }
     .site-footer { align-items: flex-start; flex-wrap: wrap; }
     .site-footer > div:first-child { gap: 24px; }
     .footer-links { gap: 24px; }
@@ -260,10 +243,8 @@
     .stage-header h2 { font-size: 17px; }
     .stage-note { padding-inline: 3px; }
     .tool-name { font-size: 14px; }
-    .waitlist-inner { padding: 26px 22px; }
-    .waitlist-copy h2 { font-size: 31px; }
-    .signup-field { flex-direction: column; }
-    .signup-field .button { width: 100%; }
+    .signup-inner { padding: 26px 22px; }
+    .signup-copy h2 { font-size: 31px; }
     .site-footer > div:first-child { flex-direction: column; align-items: flex-start; gap: 10px; }
     .footer-links { gap: 16px 22px; }
     dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
