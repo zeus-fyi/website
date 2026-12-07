@@ -301,7 +301,7 @@ test('a newly issued key survives an unrecorded issuance until the user saves it
   const page = await accountPage(t, path => {
     if (path === 'config') return loginConfig;
     if (path === 'session') return { user: accountUser };
-    if (path === 'license/claim') return { key: 'one-time-test-key', recorded: false };
+    if (path === 'license/claim') return { key: 'one-time-test-key', recorded: false, keyEmailSent: false };
     if (path === 'license') {
       if (++licenseReads === 1) return { licenses: [], canClaim: true, install };
       return Response.json({}, { status: 503 });
@@ -309,6 +309,8 @@ test('a newly issued key survives an unrecorded issuance until the user saves it
     assert.fail('Unexpected request: ' + path);
   });
   await page.dispatch('claim');
+  assert.deepEqual(page.calls.find(call => call.path === 'license/claim').body, { emailKey: true });
+  assert.match(page.nodes['delivery-note'].textContent, /Copy your key/);
   assert.equal(page.nodes.key.textContent, 'one-time-test-key');
   assert.equal(page.nodes.reveal.hidden, false);
   assert.equal(page.nodes['recording-note'].hidden, false);
@@ -421,6 +423,7 @@ test('license selection scopes mutations and an uncertain rekey requires a fresh
   for (const attempt of attempts) {
     assert.match(attempt.requestId, /^[\w-]{8,64}$/);
     assert.equal(attempt.licenseId, 'license-2');
+    assert.equal(attempt.emailKey, true);
     assert.equal(attempt.release_activations, false);
   }
   assert.equal(nodes.reauth.hidden, false);

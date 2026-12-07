@@ -1145,6 +1145,7 @@ async function handleClaimLicense(context) {
       await setProviderLookupMarker(db, user.id, nowIso);
     }
     return json({
+      keyEmailSent: await context.emailLicenseKey?.(issued.key),
       alreadyIssued: false, recorded, licenseId: issued.license_id, key: issued.key, keyShownOnce: true,
       license: sanitizeLicense(license), install,
     });
@@ -1164,7 +1165,7 @@ function validId(id) {
   return typeof id === 'string' && /^[!-~]{1,128}$/.test(id);
 }
 
-async function handleLicenseMutation({ db, client, user, session, nowMs, body, path }) {
+async function handleLicenseMutation({ db, client, user, session, nowMs, body, path, emailLicenseKey }) {
   const rekey = path === '/api/portal/license/rekey';
   const releaseActivations = body.release_activations ?? body.releaseActivations ?? false;
   const activationId = body.activation_id ?? body.activationId;
@@ -1287,7 +1288,10 @@ async function handleLicenseMutation({ db, client, user, session, nowMs, body, p
           }
         }
       }
-      return json({ licenseId, key: rotated.key, keyShownOnce: true, releasedActivations: Number(rotated.released_activations ?? 0) });
+      return json({
+        licenseId, key: rotated.key, keyShownOnce: true, keyEmailSent: await emailLicenseKey?.(rotated.key),
+        releasedActivations: Number(rotated.released_activations ?? 0),
+      });
     } catch (error) {
       if (error instanceof AuthorityLimitError && error.status === 503) {
         await revertRekeySlot(db, user.id, rekeySlot.nowIso, rekeySlot.prevStamp);
@@ -1346,7 +1350,7 @@ async function guardAuthorityCall(hook, fn) {
 }
 
 export async function handleCustomerLicense({
-  path, request, env, deps, auth, nowMs, body, beforeAuthorityRead, beforeAuthorityWrite,
+  path, request, env, deps, auth, nowMs, body, beforeAuthorityRead, beforeAuthorityWrite, emailLicenseKey,
 }) {
   const db = env.WAITLIST_DB;
   if (!db) return json({ error: 'Service temporarily unavailable.' }, 503);
@@ -1361,7 +1365,7 @@ export async function handleCustomerLicense({
     const refreshParam = request ? new URL(request.url).searchParams.get('refresh') : null;
     const refresh = refreshParam === '1' || refreshParam === 'true';
     const context = {
-      path, env, nowMs, db, client, body: body ?? {}, user: auth.user, session: auth.session, refresh,
+      path, env, nowMs, db, client, emailLicenseKey, body: body ?? {}, user: auth.user, session: auth.session, refresh,
       install: buildInstallInstructions(env.LICENSE_AUTHORITY_URL),
     };
     if (path === '/api/portal/license') return await handleGetLicense(context);

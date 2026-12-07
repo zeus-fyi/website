@@ -87,8 +87,13 @@ test('portal routes and aliases that can serve account HTML enforce exact strict
   }
 });
 
-test('the waitlist API retains its marketing security policy', async () => {
-  const response = await handleRequest(new Request('https://dockingbird.zeus.fyi/api/waitlist/config'), {});
-  assert.match(response.headers.get('Content-Security-Policy'), /https:\/\/www\.googletagmanager\.com/);
-  assert.equal(response.headers.get('Strict-Transport-Security'), 'max-age=31536000; includeSubDomains');
+test('signup CTAs lead to the account portal and retired waitlist routes return 404', async () => {
+  const home = readFileSync(join(publicRoot, 'index.html'), 'utf8');
+  const buttons = [...home.matchAll(/<a class="button [^"]+" href="([^"]+)"/g)];
+  assert.ok(buttons.length >= 3);
+  for (const [, href] of buttons) assert.equal(href, '/account/');
+  for (const [path, method] of [['/api/waitlist/config', 'GET'], ['/api/waitlist', 'POST']]) {
+    const response = await handleRequest(new Request('https://dockingbird.zeus.fyi' + path, { method }), {});
+    assert.equal(response.status, 404);
+  }
 });

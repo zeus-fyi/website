@@ -1,6 +1,6 @@
 # Dockingbird customer accounts and licensing
 
-Customers sign in at `/account/` to claim an assigned license, copy a new key, view their licenses and manage linked computers. The Worker calls the private license authority at `https://license.zeus.fyi/_portal`. A license's status, term and active computers come from that service.
+Customers sign in at `/account/` to claim an assigned license, receive the new key by email, view their licenses and manage linked computers. The Worker calls the private license authority at `https://license.zeus.fyi/_portal`. A license's status, term and active computers come from that service.
 
 ## Deployment
 
@@ -55,6 +55,8 @@ The Worker serves the existing custom domain with `workers_dev` and `preview_url
 `wrangler.json` binds Cloudflare Email Service as `EMAIL` (`"send_email": [{ "name": "EMAIL" }]`). With the sender domain onboarded in Cloudflare Email Sending, set `MAIL_FROM` to a verified address or named sender such as `Dockingbird <no-reply@zeus.fyi>`. Sending to arbitrary customer addresses requires Workers Paid, starting at $5 per month with 3,000 outbound emails included per month. Workers Free supports verified destination addresses only. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [Email Service pricing](https://developers.cloudflare.com/email-service/platform/pricing/).
 
 An injected `deps.sendMail` takes priority. Otherwise the Worker uses `EMAIL.send()` when bound. For Resend instead, omit the `send_email` binding, verify the sender with Resend, and set `MAIL_API_KEY` with `npx wrangler secret put MAIL_API_KEY`. A delivery failure consumes the pending code. Credentialed requests to Resend and the license authority reject redirects. [Email Sending Workers API](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/).
+
+The account UI sends `emailKey: true` on claim and confirmed rotation. When the authority returns a fresh key, the portal emails it to the account’s verified canonical mailbox. The response includes `keyEmailSent` and the one-time key so the customer can copy it even if email fails. Existing claims and retries return no key and send no email. API callers can omit `emailKey` for a browser-only reveal.
 
 ### Rate limits
 
