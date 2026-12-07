@@ -1,5 +1,5 @@
 import { DEFAULT_AUTHORITY_URL, normalizeAuthorityUrl } from './license_portal.mjs';
-import { claimPolicy, handleCustomerLicense, json, sha256Hex } from './portal_licenses.mjs';
+import { handleCustomerLicense, json, sha256Hex } from './portal_licenses.mjs';
 import { validTurnstileToken, verifyTurnstile } from './turnstile.mjs';
 
 export { buildInstallInstructions, sha256Hex } from './portal_licenses.mjs';
@@ -440,7 +440,7 @@ function handleConfig(env, deps, nowMs) {
     ready: limiterReady && licensingReady && (emailCode || external),
     auth: { emailCode, provider: deps.authProviderName ?? (external ? 'external' : 'email-code') },
     ...(emailCode && { turnstileSiteKey: env.TURNSTILE_SITE_KEY.trim() }),
-    ...claimPolicy(env),
+    claimMode: 'personal',
     licensing: { ready: licensingReady, authorityUrl, product: 'dockingbird', defaultSeats: 1, defaultComputersPerSeat: 3 },
   });
 }

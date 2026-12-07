@@ -50,7 +50,7 @@ test('access states use readiness, session and email sign-in capability', async 
   };
   assert.deepEqual(await accountAccess(request), { view: 'unavailable', config });
   assert.equal(sessionCalls, 0);
-  config = { ready: true, auth: { emailCode: true }, turnstileSiteKey: 'public-key', claimMode: 'trial', trialDays: 14 };
+  config = { ready: true, auth: { emailCode: true }, turnstileSiteKey: 'public-key', claimMode: 'personal' };
   assert.deepEqual(await accountAccess(request), { view: 'sign-in', config });
   config.auth.emailCode = false;
   assert.deepEqual(await accountAccess(request), { view: 'unavailable', config });
@@ -108,23 +108,18 @@ test('account requests preserve expired-code and delivery feedback and handle ra
   }
 });
 
-test('the account offers only assigned licenses or authorized bounded trials', () => {
-  const entitlement = { claimMode: 'entitlement' };
-  const trial = { claimMode: 'trial', trialDays: 8 };
-  assert.equal(claimPresentation(entitlement, {}).canClaim, false);
-  assert.equal(claimPresentation(entitlement, { canClaim: true }).canClaim, true);
-  assert.match(claimPresentation(trial, { canClaim: true }).description, /8-day trial/);
-  for (const config of [entitlement, trial]) {
-    for (const [claimBlockCode, title] of [
-      ['NO_ENTITLEMENT', /no license assigned/i],
-      ['LICENSE_REVOKED', /revoked/i],
-      ['LICENSE_ORPHANED', /needs review/i],
-      ['ENTITLEMENT_INVALID', /needs review/i],
-    ]) {
-      const state = claimPresentation(config, { canClaim: false, claimBlockCode });
-      assert.equal(state.canClaim, false);
-      assert.match(state.title, title);
-    }
+test('the account distinguishes free personal keys, commercial grants and blocked claims', () => {
+  assert.match(claimPresentation({ canClaim: true, claimPlan: 'personal' }).description, /no expiration/i);
+  assert.match(claimPresentation({ canClaim: true, claimPlan: 'team' }).description, /assigned/i);
+  for (const [claimBlockCode, title] of [
+    ['NO_ENTITLEMENT', /unavailable/i],
+    ['LICENSE_REVOKED', /revoked/i],
+    ['LICENSE_ORPHANED', /needs review/i],
+    ['ENTITLEMENT_INVALID', /needs review/i],
+  ]) {
+    const state = claimPresentation({ canClaim: false, claimBlockCode });
+    assert.equal(state.canClaim, false);
+    assert.match(state.title, title);
   }
 });
 
@@ -249,7 +244,7 @@ async function accountPage(t, respond) {
   };
 }
 
-const loginConfig = { ready: true, auth: { emailCode: true }, turnstileSiteKey: 'public-key', claimMode: 'entitlement' };
+const loginConfig = { ready: true, auth: { emailCode: true }, turnstileSiteKey: 'public-key', claimMode: 'personal' };
 const accountUser = { email: 'member@example.com' };
 const install = { steps: [] };
 
