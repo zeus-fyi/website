@@ -261,6 +261,9 @@ test('personal claims have no end date even with old trial settings, and revoked
   const config = await (await handleRequest(portalRequest('/api/portal/config'), env, deps)).json();
   assert.equal(config.claimMode, 'personal');
   assert.equal(config.trialDays, undefined);
+  db.prepare(
+    "INSERT INTO entitlements (canonical_email, plan, seats, computers_per_seat, term_days, granted_at) VALUES (?, 'trial', 1, 3, 14, ?)",
+  ).run('account@gmail.com', '2026-11-30');
   const { data: issued } = await request('/claim', {});
   assert.equal(issued.license.plan, 'personal');
   assert.equal(issued.license.seats, 1);

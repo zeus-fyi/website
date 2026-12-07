@@ -225,11 +225,11 @@ async function issueTerms(db, canonicalEmail, nowMs) {
   const grant = await db.prepare(
     'SELECT plan, seats, computers_per_seat, term_days, revoked_at FROM entitlements WHERE canonical_email = ?1',
   ).bind(canonicalEmail).first();
-  if (!grant) {
+  if (grant?.revoked_at != null) return { status: 'none' };
+  if (grant && !validEntitlementRow(grant)) return { status: 'invalid' };
+  if (!grant || grant.plan === 'trial') {
     return { status: 'ok', terms: { plan: 'personal', seats: 1, computers_per_seat: 3, term_end: null } };
   }
-  if (grant.revoked_at !== null) return { status: 'none' };
-  if (!validEntitlementRow(grant)) return { status: 'invalid' };
   return {
     status: 'ok',
     terms: {
