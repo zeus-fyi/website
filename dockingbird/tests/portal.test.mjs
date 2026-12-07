@@ -161,7 +161,7 @@ test('GET /api/portal/config exposes non-secret readiness flags only', async t =
   assert.deepEqual(JSON.parse(raw), {
     ready: true,
     auth: { emailCode: true, provider: 'email-code' },
-    claimMode: 'entitlement',
+    claimMode: 'personal',
     turnstileSiteKey: env.TURNSTILE_SITE_KEY,
     licensing: {
       ready: true,
@@ -452,7 +452,7 @@ test('native email failures consume undelivered codes and return public errors',
 });
 
 test('customer license lifecycle: install commands, idempotent 1x3 claim, zero plaintext keys in D1, 3-computer release, IDOR defense, and rekey', async t => {
-  const { db, env, deps, authority, sentEmails, advanceMs } = setupEnv(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { db, env, deps, authority, sentEmails, advanceMs } = setupEnv(t);
   const alice = await signInUser(env, deps, sentEmails, 'alice@example.com');
   const bob = await signInUser(env, deps, sentEmails, 'bob@example.com');
 
@@ -633,7 +633,7 @@ test('customer license lifecycle: install commands, idempotent 1x3 claim, zero p
 
 test('pluggable resolveSession seam allows external auth provider without cookies or mail', async t => {
   const { env, deps } = setupEnv(t, {
-    env: { MAIL_API_KEY: '', MAIL_FROM: '', PORTAL_CLAIM_MODE: 'trial' },
+    env: { MAIL_API_KEY: '', MAIL_FROM: '' },
     deps: {
       sendMail: undefined,
       authProviderName: 'cloudflare-access',
@@ -1460,7 +1460,7 @@ test('missing or throwing PORTAL_LIMITER fails closed with 503 and marks config 
 });
 
 test('per-user license rate limit enforces 10/min across multiple sessions without affecting other users', async t => {
-  const { env, deps, sentEmails, authority, advanceMs } = setupEnv(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { env, deps, sentEmails, authority, advanceMs } = setupEnv(t);
   const alice1 = await signInUser(env, deps, sentEmails, 'alice-nb2@example.com');
   const alice2 = await signInUser(env, deps, sentEmails, 'alice-nb2@example.com');
   assert.equal(alice1.data.user.id, alice2.data.user.id);
@@ -1700,7 +1700,7 @@ test('M1: known-account and unknown-mailbox 24h sign-in budgets are strictly iso
 });
 
 test('B2: missing or throwing PORTAL_AUTHORITY_LIMITER fails closed with 503 on all 4 license routes and marks config unready', async t => {
-  const { env, deps, sentEmails, authority, advanceMs } = setupEnv(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { env, deps, sentEmails, authority, advanceMs } = setupEnv(t);
   const freshUser = await signInUser(env, deps, sentEmails, 'auth-limiter@example.com');
   const licensedUser = await signInUser(env, deps, sentEmails, 'auth-limiter-owned@example.com');
 

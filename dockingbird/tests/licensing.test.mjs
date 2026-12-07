@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { getLicense, createLicensePortalClient } from '../license_portal.mjs';
 import { handleRequest } from '../worker.mjs';
-import { claimPolicy } from '../portal_licenses.mjs';
 import { createD1Mock, createPortalLimiter, setupEnv, portalRequest, signInUser } from './portal-fixture.mjs';
 
 const BASE = '/api/portal/license';
@@ -44,20 +43,9 @@ function grantEntitlement(db, email) {
   ).run(email);
 }
 
-test('default claims require a current canonical-mailbox grant and use all its terms', async t => {
+test('commercial claims keep their assigned terms and revoked grants block issuance', async t => {
   const email = 'account@example.com';
-  const { db, deps, env, authority, request } = await account(t, { email });
-  for (const mode of [undefined, 'TRIAL', 'unknown']) {
-    env.PORTAL_CLAIM_MODE = mode;
-    const config = await handleRequest(portalRequest('/api/portal/config'), env, deps);
-    assert.equal((await config.json()).claimMode, 'entitlement');
-    assert.equal((await request()).data.canClaim, false);
-    const callsBeforeNoEnt = authority.calls.length;
-    assert.deepEqual(await request('/claim', {}), {
-      status: 403, data: { code: 'NO_ENTITLEMENT', error: 'Your account does not have a Dockingbird license assigned yet.' },
-    });
-    assert.equal(authority.calls.length, callsBeforeNoEnt);
-  }
+  const { db, authority, request } = await account(t, { email });
   grantEntitlement(db, email);
   db.prepare('UPDATE entitlements SET revoked_at = granted_at').run();
   const callsBeforeRevoked = authority.calls.length;
@@ -84,15 +72,15 @@ test('default claims require a current canonical-mailbox grant and use all its t
 });
 
 test('key emails go only to the verified account on fresh claims and rotations', async t => {
-  const { db, env, deps, request } = await account(t, { email: 'member+signup@example.com' });
+  const { env, deps, request } = await account(t, { email: 'member+signup@example.com' });
   const messages = [];
   deps.sendMail = undefined;
   env.EMAIL = { send: async message => messages.push(message) };
   const options = { emailKey: true, to: 'different@example.com' };
-  assert.equal((await request('/claim', options)).status, 403);
-  assert.equal(messages.length, 0);
-  grantEntitlement(db, 'member@example.com');
+  assert.equal((await request()).data.claimPlan, 'personal');
   const claim = await request('/claim', options);
+  assert.equal(claim.data.license.plan, 'personal');
+  assert.equal(claim.data.license.term_end, null);
   const replay = await request('/claim', options);
   assert.equal(replay.data.key, null);
   assert.equal(messages.length, 1);
@@ -120,8 +108,10 @@ test('a mail failure preserves the issued key without repeating issuance or send
   assert.equal(sends, 1);
 });
 
-test('a one-day trial claimed at 23:50 UTC includes the next full UTC day', async t => {
-  const { request, setNowMs } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: '1' } });
+test('a one-day commercial grant claimed at 23:50 UTC includes the next full UTC day', async t => {
+  const { db, request, setNowMs } = await account(t);
+  grantEntitlement(db, 'account@example.com');
+  db.exec('UPDATE entitlements SET term_days = 1');
   const claimedAt = Date.parse('2026-12-01T23:50:00Z');
   setNowMs(claimedAt);
   const claim = await request('/claim', {});
@@ -130,9 +120,9 @@ test('a one-day trial claimed at 23:50 UTC includes the next full UTC day', asyn
   assert.ok(Date.parse(claim.data.license.term_end) - claimedAt >= 24 * 60 * 60 * 1000);
 });
 
-for (const mode of ['trial', 'entitlement']) {
+for (const mode of ['personal', 'entitlement']) {
   test(`two simultaneous ${mode} claim tabs enforce atomic claim CAS and produce identical same-day terms on replay`, async t => {
-    const { request, env, deps, db, authority } = await account(t, { env: { PORTAL_CLAIM_MODE: mode } });
+    const { request, env, deps, db, authority } = await account(t);
     if (mode === 'entitlement') grantEntitlement(db, 'account@example.com');
     env.WAITLIST_DB = createD1Mock(db, {
       beforeQuery: () => new Promise(resolve => setImmediate(resolve)),
@@ -149,7 +139,8 @@ for (const mode of ['trial', 'entitlement']) {
     };
     const tabs = await Promise.all([request('/claim', {}), request('/claim', {})]);
     assert.equal(payloads.length, 1);
-    assert.match(payloads[0].term_end, /T00:00:00\.000Z$/);
+    if (mode === 'entitlement') assert.match(payloads[0].term_end, /T00:00:00\.000Z$/);
+    else assert.equal(payloads[0].term_end, null);
     assert.deepEqual(tabs.map(tab => tab.status).sort(), [200, 429]);
     const winner = tabs.find(tab => tab.status === 200);
     assert.equal(winner.data.alreadyIssued, false);
@@ -166,7 +157,7 @@ for (const mode of ['trial', 'entitlement']) {
     assert.equal(payloads.length, 1);
 
     // Verify authority-level same-day idempotency despite clock skew when a first issue fails to record in D1.
-    const second = await account(t, { email: `${mode}-replay@example.com`, env: { PORTAL_CLAIM_MODE: mode } });
+    const second = await account(t, { email: `${mode}-replay@example.com` });
     if (mode === 'entitlement') grantEntitlement(second.db, `${mode}-replay@example.com`);
     const replayPayloads = [];
     second.deps.portalFetch = async (url, options) => {
@@ -196,7 +187,7 @@ for (const mode of ['trial', 'entitlement']) {
 }
 
 test('a conflict recovers only the matching issued license and never substitutes a concurrent operator grant', async t => {
-  const { request, deps, authority, db } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { request, deps, authority, db } = await account(t);
   deps.portalFetch = async (url, options) => {
     const response = await authority.portalFetch(url, options);
     if (JSON.parse(options.body).op === 'issue') {
@@ -214,7 +205,7 @@ test('a conflict recovers only the matching issued license and never substitutes
 });
 
 test('a keyless authority replay without an identifier looks up the issued website assignment', async t => {
-  const { request, deps, authority } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { request, deps, authority } = await account(t);
   deps.portalFetch = async (url, options) => {
     const response = await authority.portalFetch(url, options);
     if (JSON.parse(options.body).op === 'issue') return Response.json({ already_issued: true, key: null });
@@ -229,7 +220,7 @@ test('a keyless authority replay without an identifier looks up the issued websi
 
 test('a conflict can recover an owned assignment with operator-updated terms or no customer field', async t => {
   for (const customer of [undefined, 'previous-billing-address@example.com']) {
-    const { request, deps, authority, db, userId } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+    const { request, deps, authority, db, userId } = await account(t);
     deps.portalFetch = (url, options) => {
       if (JSON.parse(options.body).op !== 'issue') return authority.portalFetch(url, options);
       const license = upstreamGrant(authority, userId, 'updated');
@@ -247,7 +238,7 @@ test('a conflict can recover an owned assignment with operator-updated terms or 
 
 test('conflicting issue responses, including keyless replays, cannot reveal a former or unrelated grant', async t => {
   for (const outcome of ['new-key', 'keyless-replay', 'conflict-with-id', 'conflict-without-id']) {
-    const { request, deps, authority, db } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+    const { request, deps, authority, db } = await account(t);
     deps.portalFetch = (url, options) => {
       const payload = JSON.parse(options.body);
       if (payload.op !== 'issue') return authority.portalFetch(url, options);
@@ -264,20 +255,20 @@ test('conflicting issue responses, including keyless replays, cannot reveal a fo
   }
 });
 
-test('explicit trials always have a bounded expiration and revoked aliases cannot issue a new license', async t => {
-  for (const [raw, expected] of [[undefined, 14], ['', 14], ['n/a', 14], ['1.5', 14], ['-8', 1], ['999', 90], ['7', 7]]) {
-    assert.deepEqual(claimPolicy({ PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: raw }), { claimMode: 'trial', trialDays: expected });
-  }
-  const ctx = await account(t, { email: 'a.c.c.o.u.n.t+first@googlemail.com', env: { PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: '999' } });
+test('personal claims have no end date even with old trial settings, and revoked aliases cannot claim', async t => {
+  const ctx = await account(t, { email: 'a.c.c.o.u.n.t+first@googlemail.com', env: { PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: '14' } });
   const { env, deps, db, sentEmails, authority, request, userId } = ctx;
   const config = await (await handleRequest(portalRequest('/api/portal/config'), env, deps)).json();
-  assert.equal(config.claimMode, 'trial');
-  assert.equal(config.trialDays, 90);
+  assert.equal(config.claimMode, 'personal');
+  assert.equal(config.trialDays, undefined);
+  db.prepare(
+    "INSERT INTO entitlements (canonical_email, plan, seats, computers_per_seat, term_days, granted_at) VALUES (?, 'trial', 1, 3, 14, ?)",
+  ).run('account@gmail.com', '2026-11-30');
   const { data: issued } = await request('/claim', {});
-  assert.equal(issued.license.plan, 'trial');
+  assert.equal(issued.license.plan, 'personal');
   assert.equal(issued.license.seats, 1);
   assert.equal(issued.license.computers_per_seat, 3);
-  assert.equal(issued.license.term_end, '2027-03-02T00:00:00.000Z');
+  assert.equal(issued.license.term_end, null);
   assert.equal(issued.license.on_expiry, 'refuse_starts');
   db.prepare('UPDATE user_licenses SET revoked_at = created_at').run();
   const alias = await signInUser(env, deps, sentEmails, 'account+new@gmail.com');
@@ -325,7 +316,7 @@ test('provider references discover both operator and website grants, with active
 
 for (const firstReader of ['Alice', 'Bob']) {
   test(`transferred license follows the authority when ${firstReader} opens the portal first`, async t => {
-    const setup = await account(t, { email: 'alice@example.com', env: { PORTAL_CLAIM_MODE: 'trial' } });
+    const setup = await account(t, { email: 'alice@example.com' });
     const alice = setup.request;
     const { db, env, deps, sentEmails, authority } = setup;
     const bobSession = await signInUser(env, deps, sentEmails, 'bob@example.com');
@@ -436,7 +427,7 @@ test('a transfer during rotation prevents disclosure of the rotated plaintext ke
 });
 
 test('newly issued key survives a D1 recording failure and the next read backfills without minting again', async t => {
-  const { db, authority, request } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { db, authority, request } = await account(t);
   db.exec("CREATE TRIGGER write_failure BEFORE INSERT ON user_licenses BEGIN SELECT RAISE(ABORT, 'D1 unavailable'); END");
   const issued = await request('/claim', {});
   assert.equal(issued.status, 200);
@@ -454,7 +445,7 @@ test('newly issued key survives a D1 recording failure and the next read backfil
 });
 
 test('missing licenses become terminal orphans while replacements remain visible and independent revocations synchronize both ways', async t => {
-  const { db, userId, request, authority, advanceMs } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { db, userId, request, authority, advanceMs } = await account(t);
   const { data: issued } = await request('/claim', {});
   const requestKey = db.prepare('SELECT request_key FROM user_licenses').get().request_key;
   authority.licenses.delete(issued.licenseId);
@@ -489,7 +480,7 @@ test('missing licenses become terminal orphans while replacements remain visible
 });
 
 test('a failed orphan-status write stops a claim before a second issue', async t => {
-  const { db, request, authority, advanceMs } = await account(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { db, request, authority, advanceMs } = await account(t);
   const { data: issued } = await request('/claim', {});
   authority.licenses.delete(issued.licenseId);
   advanceMs(60 * 1000);
@@ -716,8 +707,8 @@ test('upstream claim-time 400 REQUEST_INVALID maps to final 422 ENTITLEMENT_INVA
 test('409 REQUEST_INVALID on claim recovers an existing upstream license cleanly across a UTC day boundary', async t => {
   const { db, deps, authority, request, advanceMs } = await account(t, {
     email: 'n1@example.com',
-    env: { PORTAL_CLAIM_MODE: 'trial', PORTAL_TRIAL_DAYS: '14' },
   });
+  grantEntitlement(db, 'n1@example.com');
   // First claim issues upstream on day 1, but D1 recording fails.
   db.exec("CREATE TRIGGER fail_d1 BEFORE INSERT ON user_licenses BEGIN SELECT RAISE(ABORT, 'D1 unavailable'); END");
   const first = await request('/claim', {});
@@ -755,7 +746,7 @@ test('409 REQUEST_INVALID on claim recovers an existing upstream license cleanly
   assert.equal(db.prepare('SELECT license_id FROM user_licenses').get().license_id, first.data.licenseId);
 
   // Unowned 409 REQUEST_INVALID must still refuse with LICENSE_ORPHANED and reveal nothing.
-  const other = await account(t, { email: 'n1-unowned@example.com', env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const other = await account(t, { email: 'n1-unowned@example.com' });
   other.deps.portalFetch = (url, options) => {
     if (JSON.parse(options.body).op === 'issue') {
       return Response.json({ code: 'REQUEST_INVALID' }, { status: 409 });
@@ -770,7 +761,6 @@ test('409 REQUEST_INVALID on claim recovers an existing upstream license cleanly
 test('GET /api/portal/license caches positive snapshots for 60s, enforces 60s floor on ?refresh=1, and passes per-user actor', async t => {
   const { authority, request, userId, advanceMs } = await account(t, {
     email: 'nb2-calls@example.com',
-    env: { PORTAL_CLAIM_MODE: 'trial' },
   });
   const claimed = await request('/claim', {});
   assert.equal(claimed.status, 200);
@@ -890,7 +880,7 @@ test('W2: open-ended null term_days entitlements are restricted to lowercase pro
 
 test('NB2: negative provider_ref lookups for unlicensed accounts are cached for 5 minutes and respect 60s ?refresh=1 cooldown', async t => {
   const email = 'nb2-unlicensed@example.com';
-  const { db, authority, deps, request, userId, advanceMs } = await account(t, { email, env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const { db, authority, deps, request, userId, advanceMs } = await account(t, { email });
 
   // First load: 0 local rows, no cached marker -> runs 2 provider_ref calls and records last_provider_lookup_at.
   assert.equal(db.prepare('SELECT last_provider_lookup_at FROM users WHERE id = ?').get(userId).last_provider_lookup_at, null);
@@ -950,7 +940,7 @@ test('NB2: negative provider_ref lookups for unlicensed accounts are cached for 
   );
 
   // Claim clears last_provider_lookup_at if D1 user_licenses insert fails so the next GET backfills cleanly.
-  const third = await account(t, { email: 'nb2-claim-clear@example.com', env: { PORTAL_CLAIM_MODE: 'trial' } });
+  const third = await account(t, { email: 'nb2-claim-clear@example.com' });
   await third.request();
   assert.ok(third.db.prepare('SELECT last_provider_lookup_at FROM users WHERE id = ?').get(third.userId).last_provider_lookup_at);
   third.db.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON user_licenses BEGIN SELECT RAISE(ABORT, 'D1 unavailable'); END");
@@ -1030,10 +1020,9 @@ test('Minor 3: authority Retry-After forwards safely on 429/503 and rekey maps 4
   }
 });
 
-test('trial account automatically discovers a subsequent Stripe/operator paid license on canonical_email while caching negative checks', async t => {
+test('personal account automatically discovers a subsequent Stripe/operator paid license on canonical_email while caching negative checks', async t => {
   let nowMs = Date.parse('2026-12-02T00:00:00.000Z');
   const { authority, env, deps, sentEmails } = setupEnv(t, {
-    env: { PORTAL_CLAIM_MODE: 'trial' },
     deps: { now: () => nowMs },
   });
   const session = await signInUser(env, deps, sentEmails, 'buyer.stripe@example.com');
@@ -1043,15 +1032,15 @@ test('trial account automatically discovers a subsequent Stripe/operator paid li
     deps,
   );
   assert.equal(claimRes.status, 200);
-  const trialId = (await claimRes.json()).licenseId;
+  const personalId = (await claimRes.json()).licenseId;
 
-  // Immediate reload after trial claim is served straight from fresh D1 cache (0 authority calls).
+  // Immediate reload after personal claim is served straight from fresh D1 cache (0 authority calls).
   const callsBefore1 = authority.calls.length;
   const load1 = await handleRequest(portalRequest(BASE, { cookie: session.cookie }), env, deps);
   assert.equal(load1.status, 200);
   assert.equal(authority.calls.length - callsBefore1, 0);
 
-  // Reload after 60s snapshot TTL (still within 5-minute negative-cache TTL) syncs only the recorded trial (1 call, 0 provider_ref lookups)
+  // Reload after 60s snapshot TTL (still within 5-minute negative-cache TTL) syncs only the recorded personal license (1 call, 0 provider_ref lookups)
   // and does NOT extend last_provider_lookup_at.
   nowMs += 60 * 1000;
   const callsBefore2 = authority.calls.length;
@@ -1063,13 +1052,13 @@ test('trial account automatically discovers a subsequent Stripe/operator paid li
   upstreamGrant(authority, 'buyer.stripe@example.com', 'lic-stripe-pro', { plan: 'pro', seats: 2 });
 
   // Once 5 minutes have elapsed since claim, routine GET /api/portal/license discovers the paid license automatically (no ?refresh=1)
-  // and ranks the active paid license ahead of the active trial.
+  // and ranks the active paid license ahead of the active personal license.
   nowMs += 4 * 60 * 1000;
   const load3 = await handleRequest(portalRequest(BASE, { cookie: session.cookie }), env, deps);
   assert.equal(load3.status, 200);
   const data3 = await load3.json();
   assert.equal(data3.license.license_id, 'lic-stripe-pro');
-  assert.deepEqual(data3.licenses.map((l) => l.license_id), ['lic-stripe-pro', trialId]);
+  assert.deepEqual(data3.licenses.map((l) => l.license_id), ['lic-stripe-pro', personalId]);
 
   // Now that an active paid license exists, repeat reloads never do provider_ref lookups even after 10 minutes.
   nowMs += 10 * 60 * 1000;
@@ -1124,14 +1113,16 @@ test('B2: 100 free accounts hammering ?refresh=1 and /claim in 1 minute stay far
     }
     for (let c = 0; c < 5; c += 1) {
       const claimRes = await handleRequest(portalRequest(BASE + '/claim', { method: 'POST', body: {}, cookie: attacker.cookie }), env, deps);
-      assert.equal(claimRes.status, 403);
-      assert.equal((await claimRes.json()).code, 'NO_ENTITLEMENT');
+      assert.equal(claimRes.status, 200);
+      const result = await claimRes.json();
+      assert.equal(result.license.plan, 'personal');
+      assert.equal(result.alreadyIssued, c > 0);
     }
   }
 
-  // Only 200 total upstream calls (2 per account on first refresh; 0 on repeat ?refresh=1 within 60s; 0 on all 500 /claim calls)!
+  // Each account uses two lookup reads on first refresh, then two reads and one write on first claim.
   const attackAuthorityCalls = authority.calls.length - callsBeforeAttack;
-  assert.equal(attackAuthorityCalls, 200);
+  assert.equal(attackAuthorityCalls, 500);
   assert.ok(attackAuthorityCalls < 1500);
 
   // Victim's GET, rekey, and activations/release ALL succeed with 200.
@@ -1167,12 +1158,14 @@ test('B2: 100 free accounts hammering ?refresh=1 and /claim in 1 minute stay far
   assert.equal((await handleRequest(portalRequest(BASE, { cookie: victim.cookie }), env, deps)).status, 200);
   env.PORTAL_AUTHORITY_LIMITER = createPortalLimiter({ limit: 4, periodMs: 60_000, now: () => deps.now() });
   const callsBeforeCap = authority.calls.length;
-  // 2 attackers consume 4 authority:read tokens (2 each); 3rd uncached attacker is blocked at 429 with 0 upstream calls.
+  // Two accounts consume four read tokens. The third receives its cached personal license.
   assert.equal((await handleRequest(portalRequest(BASE + '?refresh=1', { cookie: attackers[0].cookie }), env, deps)).status, 200);
   assert.equal((await handleRequest(portalRequest(BASE + '?refresh=1', { cookie: attackers[1].cookie }), env, deps)).status, 200);
   const blockedRead = await handleRequest(portalRequest(BASE + '?refresh=1', { cookie: attackers[2].cookie }), env, deps);
-  assert.equal(blockedRead.status, 429);
-  assert.equal((await blockedRead.json()).code, 'RATE_LIMITED');
+  assert.equal(blockedRead.status, 200);
+  const capped = await blockedRead.json();
+  assert.equal(capped.stale, true);
+  assert.equal(capped.license.plan, 'personal');
   assert.equal(authority.calls.length - callsBeforeCap, 4);
 
   // Victim's ?refresh=1 degrades gracefully to cached D1 state (200, stale: true, refreshed: false)
@@ -1270,7 +1263,6 @@ test('m8: provider lookup marker D1 failure never breaks GET or flips recorded c
   const errMock = t.mock.method(console, 'error', () => {});
   const { db, request, userId } = await account(t, {
     email: 'm8-marker-fail@example.com',
-    env: { PORTAL_CLAIM_MODE: 'trial' },
   });
   db.exec(
     "CREATE TRIGGER fail_marker BEFORE UPDATE OF last_provider_lookup_at ON users BEGIN SELECT RAISE(ABORT, 'D1 marker write failed'); END",
@@ -1362,7 +1354,7 @@ test('B2 race5: 10 concurrent ?refresh=1 over an async per-query-yielding D1 moc
   }
 });
 
-test('B2 farm5: multi-location (K=2) 120-account read burst and trial mutation burst stay strictly bounded and never block a victim', async t => {
+test('B2 farm5: multi-location (K=2) 120-account read burst and personal license mutation burst stay strictly bounded and never block a victim', async t => {
   // Part A (farm5-burst): 120 licensed accounts across K=2 independent edge limiters hammering GET + ?refresh=1.
   {
     const { db, env, deps, authority, sentEmails, advanceMs } = setupEnv(t);
@@ -1427,9 +1419,9 @@ test('B2 farm5: multi-location (K=2) 120-account read burst and trial mutation b
     );
   }
 
-  // Part B (farm5-unguarded): 120 free trial accounts across K=2 locations hammering /claim, /rekey, and /activations/release.
+  // Part B (farm5-unguarded): 120 free personal accounts across K=2 locations hammering /claim, /rekey, and /activations/release.
   {
-    const { db, env, deps, authority, sentEmails } = setupEnv(t, { env: { PORTAL_CLAIM_MODE: 'trial' } });
+    const { db, env, deps, authority, sentEmails } = setupEnv(t);
     const popLimiters = [
       createPortalLimiter({ limit: 1500, periodMs: 60_000, now: () => deps.now() }),
       createPortalLimiter({ limit: 1500, periodMs: 60_000, now: () => deps.now() }),
@@ -1564,9 +1556,9 @@ test('B2 graceful read degradation: 429 from limiter or authority serves cached 
 });
 
 test('claimdup5 regression: negative GET followed by Stripe/operator pro grant within 2 minutes never issues a duplicate on POST /claim', async t => {
-  for (const mode of ['trial', 'entitlement']) {
+  for (const mode of ['personal', 'entitlement']) {
     const email = `claimdup-${mode}@example.com`;
-    const { db, authority, request, advanceMs } = await account(t, { email, env: { PORTAL_CLAIM_MODE: mode } });
+    const { db, authority, request, advanceMs } = await account(t, { email });
     if (mode === 'entitlement') grantEntitlement(db, email);
 
     // Step 1: Negative GET caches last_provider_lookup_at for 5 minutes.

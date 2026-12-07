@@ -55,7 +55,7 @@ function titleCase(value) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : 'Unknown';
 }
 
-export function claimPresentation(config, data) {
+export function claimPresentation(data) {
   if (data.claimBlockCode === 'LICENSE_ORPHANED') {
     return { title: 'Your license record needs review', description: 'Contact support to recover your license.', canClaim: false };
   }
@@ -66,10 +66,10 @@ export function claimPresentation(config, data) {
     return { title: 'Your license assignment needs review', description: 'Contact support to review the terms assigned to your account.', canClaim: false };
   }
   if (data.canClaim !== true || data.claimBlockCode === 'NO_ENTITLEMENT') {
-    return { title: 'No license assigned to this account yet', description: 'If you were expecting a license, check that you signed in with the assigned email address.', canClaim: false };
+    return { title: 'License unavailable', description: 'Contact support for help with this account.', canClaim: false };
   }
-  if (config.claimMode === 'trial') {
-    return { title: 'Start your Dockingbird trial', description: `Get a key for a ${config.trialDays}-day trial on up to three computers.`, canClaim: true };
+  if (data.claimPlan === 'personal') {
+    return { title: 'Get your free personal key', description: 'For your own non-commercial use on up to three computers. Your personal license has no expiration date.', canClaim: true };
   }
   return { title: 'Claim your license', description: 'Your license is assigned. Get your key to activate Dockingbird.', canClaim: true };
 }
@@ -389,7 +389,7 @@ export function mountPortal() {
       id('slots').textContent = `${summary.held} of ${summary.max} computers`;
       const end = displayDate(license.term_end);
       const termLabel = Date.parse(license.term_end) <= Date.now() ? 'Term ended ' : 'Term ends ';
-      id('term').textContent = end ? termLabel + end : '';
+      id('term').textContent = end ? termLabel + end : license.plan === 'personal' ? 'Free for personal, non-commercial use. No expiration date.' : '';
       const notes = {
         revoked: 'Your license has been revoked. Contact support for help.',
         suspended: 'Your license is suspended. Contact support to restore access.',
@@ -400,7 +400,7 @@ export function mountPortal() {
       renderMachines(license.license_id, summary);
       id('quickstart').hidden = false;
     } else {
-      const offer = claimPresentation(config, licenseData);
+      const offer = claimPresentation(licenseData);
       id('claim-title').textContent = offer.title;
       id('claim-description').textContent = offer.description;
       id('claim').hidden = !offer.canClaim;

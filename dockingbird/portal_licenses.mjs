@@ -163,7 +163,7 @@ const UNAVAILABLE = 'Licensing service is temporarily unavailable. Please try ag
 const CLAIM_FAILURES = {
   LICENSE_REVOKED: 'Your license has been revoked. Please contact support.',
   LICENSE_ORPHANED: 'Your license record needs review. Please contact support.',
-  NO_ENTITLEMENT: 'Your account does not have a Dockingbird license assigned yet.',
+  NO_ENTITLEMENT: 'This license grant has been revoked. Contact support for help.',
 };
 
 function safeRetryAfterHeader(value) {
@@ -185,13 +185,6 @@ function mapAuthorityError(error) {
   console.error('License authority request failed', error.status, error.code);
   const headers = (error.status === 429 || error.status === 503) ? safeRetryAfterHeader(error.retryAfter) : {};
   return json({ code: 'AUTHORITY_UNAVAILABLE', error: UNAVAILABLE }, 503, headers);
-}
-
-export function claimPolicy(env) {
-  if (env.PORTAL_CLAIM_MODE !== 'trial') return { claimMode: 'entitlement' };
-  const rawDays = env.PORTAL_TRIAL_DAYS;
-  const days = rawDays !== undefined && rawDays !== null && String(rawDays).trim() !== '' ? Number(rawDays) : NaN;
-  return { claimMode: 'trial', trialDays: Number.isInteger(days) ? Math.max(1, Math.min(days, MAX_TRIAL_TERM_DAYS)) : 14 };
 }
 
 function termEnd(nowMs, days) {
@@ -228,19 +221,15 @@ function invalidEntitlement() {
   }, 422);
 }
 
-async function issueTerms(db, env, canonicalEmail, nowMs) {
-  const policy = claimPolicy(env);
-  if (policy.claimMode === 'trial') {
-    return {
-      status: 'ok',
-      terms: { plan: 'trial', seats: 1, computers_per_seat: 3, term_end: termEnd(nowMs, policy.trialDays) },
-    };
-  }
+async function issueTerms(db, canonicalEmail, nowMs) {
   const grant = await db.prepare(
-    'SELECT plan, seats, computers_per_seat, term_days FROM entitlements WHERE canonical_email = ?1 AND revoked_at IS NULL',
+    'SELECT plan, seats, computers_per_seat, term_days, revoked_at FROM entitlements WHERE canonical_email = ?1',
   ).bind(canonicalEmail).first();
-  if (!grant) return { status: 'none' };
-  if (!validEntitlementRow(grant)) return { status: 'invalid' };
+  if (grant?.revoked_at != null) return { status: 'none' };
+  if (grant && !validEntitlementRow(grant)) return { status: 'invalid' };
+  if (!grant || grant.plan === 'trial') {
+    return { status: 'ok', terms: { plan: 'personal', seats: 1, computers_per_seat: 3, term_end: null } };
+  }
   return {
     status: 'ok',
     terms: {
@@ -668,10 +657,13 @@ function parseCachedLicense(raw, expectedLicenseId) {
   };
 }
 
+function isActivePaid(license, nowMs) {
+  return license.plan !== 'personal' && license.plan !== 'trial' && isActive(license, nowMs);
+}
+
 function sortEntries(entries, nowMs) {
-  const activePaid = (license) => isActive(license, nowMs) && license.plan !== 'trial';
   entries.sort((a, b) =>
-    Number(activePaid(b.details)) - Number(activePaid(a.details))
+    Number(isActivePaid(b.details, nowMs)) - Number(isActivePaid(a.details, nowMs))
     || Number(isActive(b.details, nowMs)) - Number(isActive(a.details, nowMs))
     || (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)
     || a.details.license_id.localeCompare(b.details.license_id));
@@ -731,7 +723,7 @@ async function updateCachedAfterRelease(db, userId, licenseId, activationId, alr
 }
 
 async function buildGetLicenseResponse({
-  db, user, env, nowMs, install, licenses, refreshed, stale = false, retryAfterSeconds, headers = {},
+  db, user, nowMs, install, licenses, refreshed, stale = false, retryAfterSeconds, headers = {},
 }) {
   const meta = {
     refreshed,
@@ -742,14 +734,16 @@ async function buildGetLicenseResponse({
     const { entitlement, activations, ...license } = licenses[0];
     return json({ hasLicense: true, canClaim: false, licenses, license, entitlement, activations, install, ...meta }, 200, headers);
   }
+  let claimPlan;
   let claimBlockCode = await terminalClaimBlock(db, user);
   if (!claimBlockCode) {
-    const outcome = await issueTerms(db, env, user.canonical_email, nowMs);
+    const outcome = await issueTerms(db, user.canonical_email, nowMs);
     if (outcome.status === 'none') claimBlockCode = 'NO_ENTITLEMENT';
     else if (outcome.status === 'invalid') claimBlockCode = 'ENTITLEMENT_INVALID';
+    else claimPlan = outcome.terms.plan;
   }
   return json({
-    hasLicense: false, canClaim: !claimBlockCode, claimBlockCode, licenses, license: null,
+    hasLicense: false, canClaim: !claimBlockCode, claimBlockCode, claimPlan, licenses, license: null,
     entitlement: null, activations: [], install, ...meta,
   }, 200, headers);
 }
@@ -771,7 +765,7 @@ async function discoverOwnedByRefs(db, client, user, refs, known, nowIso) {
   return discovered;
 }
 
-async function handleGetLicense({ db, client, user, env, nowMs, install, refresh }) {
+async function handleGetLicense({ db, client, user, nowMs, install, refresh }) {
   const nowIso = new Date(nowMs).toISOString();
   const allRows = await readRows(db.prepare(
     `SELECT license_id, revoked_at, orphaned_at, created_at, cached_license_json, cached_at
@@ -787,7 +781,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
         : computeRetryAfterSeconds(slot.stamp, nowMs, PROVIDER_REFRESH_FLOOR_MS);
       const cached = readCachedLicenses(activeRows, nowMs);
       return buildGetLicenseResponse({
-        db, user, env, nowMs, install, licenses: cached, refreshed: false, retryAfterSeconds,
+        db, user, nowMs, install, licenses: cached, refreshed: false, retryAfterSeconds,
       });
     }
     try {
@@ -824,14 +818,14 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
         }
       }
       return buildGetLicenseResponse({
-        db, user, env, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: true,
+        db, user, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: true,
       });
     } catch (error) {
       if (isRateLimitError(error)) {
         const cached = await readLatestCachedLicenses(db, user.id, nowMs);
         if (cached.length > 0) {
           return buildGetLicenseResponse({
-            db, user, env, nowMs, install, licenses: cached, refreshed: false, stale: true,
+            db, user, nowMs, install, licenses: cached, refreshed: false, stale: true,
             headers: extractRetryAfterHeaders(error),
           });
         }
@@ -846,14 +840,14 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
   if (activeRows.length === 0) {
     const slot = await claimLookupSlot(db, user.id, nowMs, PROVIDER_NEGATIVE_CACHE_MS);
     if (!slot.claimed) {
-      return buildGetLicenseResponse({ db, user, env, nowMs, install, licenses: [], refreshed: false });
+      return buildGetLicenseResponse({ db, user, nowMs, install, licenses: [], refreshed: false });
     }
     try {
       const entries = await discoverOwnedByRefs(
         db, client, user, new Set([user.id, user.canonical_email]), new Set(), nowIso,
       );
       return buildGetLicenseResponse({
-        db, user, env, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: true,
+        db, user, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: true,
       });
     } catch (error) {
       if (!isRateLimitError(error)) {
@@ -913,7 +907,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
         const latestCached = await readLatestCachedLicenses(db, user.id, nowMs);
         if (latestCached.length > 0) {
           return buildGetLicenseResponse({
-            db, user, env, nowMs, install, licenses: latestCached, refreshed: false, stale: true,
+            db, user, nowMs, install, licenses: latestCached, refreshed: false, stale: true,
             headers: extractRetryAfterHeaders(error),
           });
         }
@@ -924,7 +918,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
     }
   }
 
-  const hasActivePaid = entries.some((entry) => entry.details.plan !== 'trial' && isActive(entry.details, nowMs));
+  const hasActivePaid = entries.some((entry) => isActivePaid(entry.details, nowMs));
   if (!hasActivePaid) {
     const refs = entries.length === 0 ? new Set([user.id, user.canonical_email]) : new Set([user.canonical_email]);
     if (orphanedInThisRequest) {
@@ -935,7 +929,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
       } catch (error) {
         if (isRateLimitError(error) && entries.length > 0) {
           return buildGetLicenseResponse({
-            db, user, env, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: false, stale: true,
+            db, user, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: false, stale: true,
             headers: extractRetryAfterHeaders(error),
           });
         }
@@ -951,7 +945,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
           if (isRateLimitError(error)) {
             if (entries.length > 0) {
               return buildGetLicenseResponse({
-                db, user, env, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: false, stale: true,
+                db, user, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: false, stale: true,
                 headers: extractRetryAfterHeaders(error),
               });
             }
@@ -965,7 +959,7 @@ async function handleGetLicense({ db, client, user, env, nowMs, install, refresh
   }
 
   return buildGetLicenseResponse({
-    db, user, env, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: didLiveSync,
+    db, user, nowMs, install, licenses: sortEntries(entries, nowMs), refreshed: didLiveSync,
   });
 }
 
@@ -1011,11 +1005,11 @@ async function recoverIssue({ db, client, user, nowMs, install }, requestKey, te
 }
 
 async function handleClaimLicense(context) {
-  const { db, client, user, env, nowMs, install } = context;
+  const { db, client, user, nowMs, install } = context;
   const blocked = await terminalClaimBlock(db, user);
   if (blocked) return refuseClaim(blocked);
 
-  const outcome = await issueTerms(db, env, user.canonical_email, nowMs);
+  const outcome = await issueTerms(db, user.canonical_email, nowMs);
   if (outcome.status === 'none') return refuseClaim('NO_ENTITLEMENT');
   if (outcome.status === 'invalid') return invalidEntitlement();
   const { terms } = outcome;
@@ -1365,7 +1359,7 @@ export async function handleCustomerLicense({
     const refreshParam = request ? new URL(request.url).searchParams.get('refresh') : null;
     const refresh = refreshParam === '1' || refreshParam === 'true';
     const context = {
-      path, env, nowMs, db, client, emailLicenseKey, body: body ?? {}, user: auth.user, session: auth.session, refresh,
+      path, nowMs, db, client, emailLicenseKey, body: body ?? {}, user: auth.user, session: auth.session, refresh,
       install: buildInstallInstructions(env.LICENSE_AUTHORITY_URL),
     };
     if (path === '/api/portal/license') return await handleGetLicense(context);
